@@ -9,11 +9,17 @@
 #include <sstream>
 
 #include "flutter/fml/mapping.h"
+#include "flutter/fml/synchronization/waitable_event.h"
 #include "impeller/base/validation.h"
+#include "impeller/core/device_buffer.h"
+#include "impeller/display_list/dl_dispatcher.h"
 #include "impeller/geometry/scalar.h"
 #include "impeller/renderer/backend/gles/context_gles.h"
 #include "impeller/renderer/backend/gles/texture_gles.h"
+#include "impeller/renderer/blit_pass.h"
 #include "impeller/renderer/context.h"
+#include "impeller/renderer/render_target.h"
+#include "impeller/renderer/surface.h"
 #include "impeller/toolkit/interop/color_filter.h"
 #include "impeller/toolkit/interop/color_source.h"
 #include "impeller/toolkit/interop/context.h"
@@ -708,6 +714,203 @@ uint64_t ImpellerTextureGetOpenGLHandle(ImpellerTexture texture) {
   return TextureGLES::Cast(*interop_texture->GetTexture())
       .GetGLHandle()
       .value_or(0u);
+}
+
+IMPELLER_EXTERN_C
+ImpellerTexture ImpellerTextureCreateRenderTargetNew(ImpellerContext context,
+                                                     const ImpellerISize* size) {
+  auto impeller_context = GetPeer(context)->GetContext();
+  if (!impeller_context) {
+    VALIDATION_LOG << "Invalid context.";
+    return nullptr;
+  }
+
+  TextureDescriptor desc;
+  desc.storage_mode = StorageMode::kDevicePrivate;
+  desc.type = TextureType::kTexture2D;
+  desc.format = PixelFormat::kR8G8B8A8UNormInt;
+  desc.size = ISize::MakeWH(size->width, size->height);
+  desc.mip_count = 1;
+  desc.usage = TextureUsage::kRenderTarget | TextureUsage::kShaderRead;
+  desc.compression_type = CompressionType::kLossless;
+
+  auto texture =
+      impeller_context->GetResourceAllocator()->CreateTexture(desc);
+  if (!texture || !texture->IsValid()) {
+    VALIDATION_LOG << "Could not create render target texture.";
+    return nullptr;
+  }
+  texture->SetLabel("RenderTarget");
+
+  auto interop_texture = Create<Texture>(impeller_context->GetBackendType(),
+                                          std::move(texture));
+  if (!interop_texture->IsValid()) {
+    VALIDATION_LOG << "Could not create interop texture.";
+    return nullptr;
+  }
+  return interop_texture.Leak();
+}
+
+IMPELLER_EXTERN_C
+bool ImpellerTextureGetSize(ImpellerTexture texture, ImpellerISize* size) {
+  auto interop_texture = GetPeer(texture);
+  if (!interop_texture || !interop_texture->IsValid() || !size) {
+    return false;
+  }
+  auto tex_size = interop_texture->GetTexture()->GetSize();
+  size->width = tex_size.width;
+  size->height = tex_size.height;
+  return true;
+}
+
+IMPELLER_EXTERN_C
+bool ImpellerTextureDownloadContents(ImpellerContext context,
+                                     ImpellerTexture texture,
+                                     uint8_t* buffer,
+                                     uint64_t buffer_size) {
+  auto impeller_context = GetPeer(context)->GetContext();
+  auto interop_texture = GetPeer(texture);
+  if (!impeller_context || !interop_texture || !interop_texture->IsValid() ||
+      !buffer) {
+    VALIDATION_LOG << "Invalid arguments for texture download.";
+    return false;
+  }
+
+  auto tex = interop_texture->GetTexture();
+  auto desc = tex->GetTextureDescriptor();
+  size_t required_size = desc.GetByteSizeOfBaseMipLevel();
+
+  if (buffer_size < required_size) {
+    VALIDATION_LOG << "Buffer too small. Required: " << required_size
+                   << ", provided: " << buffer_size;
+    return false;
+  }
+
+  // Create a host-visible device buffer for readback
+  DeviceBufferDescriptor buffer_desc;
+  buffer_desc.storage_mode = StorageMode::kHostVisible;
+  buffer_desc.size = required_size;
+  buffer_desc.readback = true;
+  auto device_buffer =
+      impeller_context->GetResourceAllocator()->CreateBuffer(buffer_desc);
+  if (!device_buffer) {
+    VALIDATION_LOG << "Could not create readback buffer.";
+    return false;
+  }
+
+  // Create a command buffer and blit pass to copy texture to buffer
+  auto command_buffer = impeller_context->CreateCommandBuffer();
+  if (!command_buffer) {
+    VALIDATION_LOG << "Could not create command buffer.";
+    return false;
+  }
+
+  auto blit_pass = command_buffer->CreateBlitPass();
+  if (!blit_pass) {
+    VALIDATION_LOG << "Could not create blit pass.";
+    return false;
+  }
+
+  if (!blit_pass->AddCopy(tex, device_buffer)) {
+    VALIDATION_LOG << "Could not add copy command.";
+    return false;
+  }
+
+  if (!blit_pass->EncodeCommands()) {
+    VALIDATION_LOG << "Could not encode blit commands.";
+    return false;
+  }
+
+  // Submit and wait for completion
+  fml::AutoResetWaitableEvent latch;
+  bool success = impeller_context->GetCommandQueue()
+                     ->Submit({command_buffer},
+                              [&latch](CommandBuffer::Status status) {
+                                latch.Signal();
+                              })
+                     .ok();
+  if (!success) {
+    VALIDATION_LOG << "Could not submit command buffer.";
+    return false;
+  }
+  latch.Wait();
+
+  // Invalidate the buffer to ensure CPU can read GPU writes
+  device_buffer->Invalidate();
+
+  // Copy data to user buffer
+  auto contents = device_buffer->OnGetContents();
+  if (!contents) {
+    VALIDATION_LOG << "Could not get buffer contents.";
+    return false;
+  }
+  std::memcpy(buffer, contents, required_size);
+
+  return true;
+}
+
+IMPELLER_EXTERN_C
+ImpellerSurface ImpellerSurfaceCreateRenderTargetTextureNew(
+    ImpellerContext context,
+    ImpellerTexture texture) {
+  auto ctx = GetPeer(context);
+  auto interop_texture = GetPeer(texture);
+  if (!ctx || !ctx->IsValid() || !interop_texture ||
+      !interop_texture->IsValid()) {
+    VALIDATION_LOG << "Invalid context or texture.";
+    return nullptr;
+  }
+
+  auto impeller_context = ctx->GetContext();
+  auto tex = interop_texture->GetTexture();
+
+  // Create a render target backed by this texture
+  RenderTarget render_target;
+
+  ColorAttachment color_attachment;
+  color_attachment.texture = tex;
+  color_attachment.clear_color = Color::BlackTransparent();
+  color_attachment.load_action = LoadAction::kClear;
+  color_attachment.store_action = StoreAction::kStore;
+
+  render_target.SetColorAttachment(color_attachment, 0);
+
+  // Set up depth/stencil attachments
+  render_target.SetupDepthStencilAttachments(
+      *impeller_context, *impeller_context->GetResourceAllocator(),
+      tex->GetSize(), /*msaa=*/false, "RenderTargetTexture");
+
+  // Create an impeller::Surface that wraps this render target
+  auto surface = std::make_shared<impeller::Surface>(render_target);
+  if (!surface->IsValid()) {
+    VALIDATION_LOG << "Could not create surface from render target.";
+    return nullptr;
+  }
+
+#if IMPELLER_ENABLE_VULKAN
+  if (ctx->IsVulkan()) {
+    auto interop_surface = Create<SurfaceVK>(*ctx, std::move(surface));
+    if (!interop_surface->IsValid()) {
+      VALIDATION_LOG << "Could not create interop surface.";
+      return nullptr;
+    }
+    return interop_surface.Leak();
+  }
+#endif  // IMPELLER_ENABLE_VULKAN
+
+#if IMPELLER_ENABLE_OPENGLES
+  if (ctx->IsGL()) {
+    auto interop_surface = Create<SurfaceGLES>(*ctx, std::move(surface));
+    if (!interop_surface->IsValid()) {
+      VALIDATION_LOG << "Could not create interop surface.";
+      return nullptr;
+    }
+    return interop_surface.Leak();
+  }
+#endif  // IMPELLER_ENABLE_OPENGLES
+
+  VALIDATION_LOG << "Unsupported backend for render target texture surface.";
+  return nullptr;
 }
 
 IMPELLER_EXTERN_C

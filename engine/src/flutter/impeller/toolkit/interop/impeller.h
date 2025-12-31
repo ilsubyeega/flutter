@@ -1420,6 +1420,70 @@ uint64_t ImpellerTextureGetOpenGLHandle(
     ImpellerTexture IMPELLER_NONNULL texture);
 
 //------------------------------------------------------------------------------
+/// @brief      Create a new render target texture suitable for offscreen
+///             rendering. The texture can be used with
+///             ImpellerSurfaceCreateRenderTargetTextureNew to create a surface
+///             for offscreen rendering.
+///
+/// @param[in]  context     The context.
+/// @param[in]  size        The size of the texture in pixels.
+///
+/// @return     The texture if one can be created, NULL otherwise.
+///
+IMPELLER_EXPORT IMPELLER_NODISCARD ImpellerTexture IMPELLER_NULLABLE
+ImpellerTextureCreateRenderTargetNew(ImpellerContext IMPELLER_NONNULL context,
+                                     const ImpellerISize* IMPELLER_NONNULL size);
+
+//------------------------------------------------------------------------------
+/// @brief      Get the size of a texture.
+///
+/// @param[in]  texture  The texture.
+/// @param[out] size     The size of the texture in pixels.
+///
+/// @return     True if the size was retrieved, false otherwise.
+///
+IMPELLER_EXPORT
+bool ImpellerTextureGetSize(ImpellerTexture IMPELLER_NONNULL texture,
+                            ImpellerISize* IMPELLER_NONNULL size);
+
+//------------------------------------------------------------------------------
+/// @brief      Download the contents of a texture to a user-provided buffer.
+///             This is a synchronous operation that will block until the GPU
+///             has finished reading the texture.
+///
+///             The buffer must be large enough to hold the texture data. Use
+///             width * height * 4 for RGBA8 textures.
+///
+/// @param[in]  context       The context.
+/// @param[in]  texture       The texture to download.
+/// @param[out] buffer        The buffer to write texture data to.
+/// @param[in]  buffer_size   The size of the buffer in bytes.
+///
+/// @return     True if the download succeeded, false otherwise.
+///
+IMPELLER_EXPORT
+bool ImpellerTextureDownloadContents(ImpellerContext IMPELLER_NONNULL context,
+                                     ImpellerTexture IMPELLER_NONNULL texture,
+                                     uint8_t* IMPELLER_NONNULL buffer,
+                                     uint64_t buffer_size);
+
+//------------------------------------------------------------------------------
+/// @brief      Create a surface backed by a render target texture for offscreen
+///             rendering. After drawing to this surface, the texture contents
+///             can be read back using ImpellerTextureDownloadContents.
+///
+/// @param[in]  context  The context.
+/// @param[in]  texture  The render target texture (created with
+///                      ImpellerTextureCreateRenderTargetNew).
+///
+/// @return     The surface if one can be created, NULL otherwise.
+///
+IMPELLER_EXPORT IMPELLER_NODISCARD ImpellerSurface IMPELLER_NULLABLE
+ImpellerSurfaceCreateRenderTargetTextureNew(
+    ImpellerContext IMPELLER_NONNULL context,
+    ImpellerTexture IMPELLER_NONNULL texture);
+
+//------------------------------------------------------------------------------
 // Fragment Program
 //------------------------------------------------------------------------------
 
