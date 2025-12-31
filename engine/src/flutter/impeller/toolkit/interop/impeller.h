@@ -834,6 +834,24 @@ ImpellerVulkanSwapchainAcquireNextSurfaceNew(
     ImpellerVulkanSwapchain IMPELLER_NONNULL swapchain);
 
 //------------------------------------------------------------------------------
+/// @brief      Explicitly set the surface size for the swapchain. This is
+///             required on platforms like Wayland where the Vulkan surface
+///             capabilities may not report the current surface extent
+///             correctly.
+///
+///             Call this method whenever the underlying window surface is
+///             resized to ensure the swapchain renders at the correct
+///             resolution.
+///
+/// @param[in]  swapchain  The swapchain.
+/// @param[in]  size       The new size of the surface.
+///
+IMPELLER_EXPORT
+void ImpellerVulkanSwapchainUpdateSurfaceSize(
+    ImpellerVulkanSwapchain IMPELLER_NONNULL swapchain,
+    const ImpellerISize* IMPELLER_NONNULL size);
+
+//------------------------------------------------------------------------------
 // Surface
 //------------------------------------------------------------------------------
 

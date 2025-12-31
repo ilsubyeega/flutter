@@ -225,6 +225,15 @@ ImpellerSurface ImpellerVulkanSwapchainAcquireNextSurfaceNew(
   return GetPeer(swapchain)->AcquireNextSurface().Leak();
 }
 
+IMPELLER_EXTERN_C
+void ImpellerVulkanSwapchainUpdateSurfaceSize(ImpellerVulkanSwapchain swapchain,
+                                              const ImpellerISize* size) {
+  if (size == nullptr) {
+    return;
+  }
+  GetPeer(swapchain)->UpdateSurfaceSize(ISize::MakeWH(size->width, size->height));
+}
+
 IMPELLER_EXTERN_C ImpellerDisplayListBuilder
 ImpellerDisplayListBuilderNew(const ImpellerRect* cull_rect) {
   return Create<DisplayListBuilder>(cull_rect).Leak();

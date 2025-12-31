@@ -29,6 +29,8 @@ class SwapchainVK final
 
   ScopedObject<SurfaceVK> AcquireNextSurface();
 
+  void UpdateSurfaceSize(const ISize& size);
+
  private:
   ScopedObject<Context> context_;
   std::shared_ptr<impeller::SwapchainVK> swapchain_;

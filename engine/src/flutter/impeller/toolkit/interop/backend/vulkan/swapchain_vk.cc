@@ -62,4 +62,10 @@ ScopedObject<SurfaceVK> SwapchainVK::AcquireNextSurface() {
   return surface;
 }
 
+void SwapchainVK::UpdateSurfaceSize(const ISize& size) {
+  if (swapchain_) {
+    swapchain_->UpdateSurfaceSize(size);
+  }
+}
+
 }  // namespace impeller::interop
